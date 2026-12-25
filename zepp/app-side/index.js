@@ -9,7 +9,12 @@ async function readPhoneState(service) {
       timeout: 1200,
     })
     if (response?.status !== 200) throw new Error(`bridge status ${response?.status}`)
-    return normalizeState(JSON.parse(response.body || '{}'))
+    // Zepp OS may return JSON response bodies as either a string or an
+    // already-decoded object depending on the phone/watch model.
+    const payload = typeof response.body === 'string'
+      ? JSON.parse(response.body || '{}')
+      : response.body
+    return normalizeState(payload)
   } catch (error) {
     service.error('bridge read failed: %s', error?.message || String(error))
     return { ...EMPTY_STATE, status: 'offline' }
