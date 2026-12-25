@@ -7,7 +7,9 @@ const W = 466
 const H = 466
 const MAP_H = 330
 const MAP_CENTER_X = W / 2
-const MAP_CENTER_Y = 252
+// Keep the rider marker in the lower part of the map, like a turn-by-turn
+// navigation view. The map is translated/rotated around this point.
+const MAP_CENTER_Y = 280
 
 let pageRef
 
@@ -60,8 +62,10 @@ function drawMap(canvas, state) {
   canvas.clear({ x: 0, y: 0, w: W, h: MAP_H })
   canvas.drawRect({ x1: 0, y1: 0, x2: W, y2: MAP_H, color: 0x101820 })
   if (state.status === 'offline' || !state.latitude || !state.longitude) {
-    canvas.setPaint({ color: 0x303a44, line_width: 2 })
-    canvas.drawCircle({ center_x: MAP_CENTER_X, center_y: MAP_CENTER_Y, radius: 110, color: 0x303a44 })
+    // Do not draw a large placeholder circle: on the round Active 2 display
+    // it looks like a second oversized moon and makes the screen confusing.
+    canvas.drawCircle({ center_x: MAP_CENTER_X, center_y: 220, radius: 30, color: 0x303a44 })
+    canvas.drawCircle({ center_x: MAP_CENTER_X, center_y: 220, radius: 10, color: 0x596774 })
     return
   }
 
@@ -120,11 +124,13 @@ Page(
     build() {
       pageRef = this
       this.canvas = createWidget(widget.CANVAS, { x: 0, y: 0, w: W, h: MAP_H })
-      this.turnText = makeText({ x: 22, y: 336, w: 160, h: 36, text: 'READY', textSize: 28, align_h: align.LEFT })
-      this.roadText = makeText({ x: 22, y: 371, w: 270, h: 29, text: 'Open GNav on iPhone', textSize: 20, align_h: align.LEFT, color: 0xc8d1da })
-      this.distanceText = makeText({ x: 300, y: 342, w: 145, h: 34, text: '--', textSize: 27, align_h: align.RIGHT })
-      this.tripText = makeText({ x: 300, y: 379, w: 145, h: 28, text: '--', textSize: 18, align_h: align.RIGHT, color: 0xc8d1da })
-      this.statusText = makeText({ x: 22, y: 420, w: 420, h: 26, text: 'Waiting for iPhone', textSize: 17, align_h: align.LEFT, color: 0x9aa7b4 })
+      // The Active 2 is circular even though the logical canvas is 466x466.
+      // Centering the lower labels keeps them inside the circular safe area.
+      this.turnText = makeText({ x: 30, y: 325, w: 406, h: 36, text: 'READY', textSize: 28 })
+      this.roadText = makeText({ x: 40, y: 362, w: 386, h: 28, text: 'Open GNav on iPhone', textSize: 19, color: 0xc8d1da })
+      this.distanceText = makeText({ x: 40, y: 395, w: 386, h: 29, text: '', textSize: 26 })
+      this.tripText = makeText({ x: 40, y: 423, w: 386, h: 24, text: '', textSize: 17, color: 0xc8d1da })
+      this.statusText = makeText({ x: 40, y: 399, w: 386, h: 26, text: 'Waiting for iPhone', textSize: 17, color: 0x9aa7b4 })
       this.renderState(EMPTY_STATE)
     },
 
@@ -145,9 +151,9 @@ Page(
       const active = state.status === 'enroute' || state.status === 'rerouting'
       this.turnText.setProperty(prop.TEXT, active ? String(state.maneuverLabel || 'STRAIGHT').toUpperCase() : String(state.status || 'READY').toUpperCase())
       this.roadText.setProperty(prop.TEXT, active ? (state.roadName || 'Continue') : 'Open GNav on iPhone')
-      this.distanceText.setProperty(prop.TEXT, active ? formatDistance(state.distanceToStepMeters) : '--')
-      this.tripText.setProperty(prop.TEXT, active ? `${formatDistance(state.distanceToDestinationMeters)} · ${formatTime(state.timeToDestinationSeconds)}` : '--')
-      this.statusText.setProperty(prop.TEXT, state.status === 'offline' ? 'Phone bridge unavailable' : active ? 'iPhone GPS · live route' : 'Waiting for navigation')
+      this.distanceText.setProperty(prop.TEXT, active ? formatDistance(state.distanceToStepMeters) : '')
+      this.tripText.setProperty(prop.TEXT, active ? `${formatDistance(state.distanceToDestinationMeters)} · ${formatTime(state.timeToDestinationSeconds)}` : '')
+      this.statusText.setProperty(prop.TEXT, active ? '' : state.status === 'offline' ? 'Phone bridge unavailable' : 'Waiting for navigation')
     },
 
     onDestroy() {
