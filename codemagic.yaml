@@ -5,21 +5,29 @@ workflows:
     environment:
       xcode: latest
     scripts:
+      - name: Verify Xcode project and shared scheme
+        script: |
+          set -euo pipefail
+          xcodebuild -list -project ios/GNavCompanion.xcodeproj
       - name: Resolve Swift packages
         script: |
+          set -euo pipefail
           xcodebuild -resolvePackageDependencies \
             -project ios/GNavCompanion.xcodeproj \
             -scheme GNavCompanion
       - name: Build unsigned iOS archive
         script: |
-          set -e
+          set -euo pipefail
           ARCHIVE_PATH="$CM_BUILD_DIR/build/GNavCompanion.xcarchive"
+          DERIVED_DATA_PATH="$CM_BUILD_DIR/build/DerivedData"
           mkdir -p "$CM_BUILD_DIR/build"
           xcodebuild archive \
             -project ios/GNavCompanion.xcodeproj \
             -scheme GNavCompanion \
             -configuration Release \
             -archivePath "$ARCHIVE_PATH" \
+            -derivedDataPath "$DERIVED_DATA_PATH" \
+            -sdk iphoneos \
             -destination "generic/platform=iOS" \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
@@ -27,6 +35,7 @@ workflows:
             DEVELOPMENT_TEAM=""
 
           mkdir -p "$CM_BUILD_DIR/build/ipa/Payload"
+          test -d "$ARCHIVE_PATH/Products/Applications/GNavCompanion.app"
           cp -R "$ARCHIVE_PATH/Products/Applications/GNavCompanion.app" \
             "$CM_BUILD_DIR/build/ipa/Payload/GNavCompanion.app"
           cd "$CM_BUILD_DIR/build/ipa"
@@ -38,7 +47,9 @@ workflows:
   gnav-zepp:
     name: GNav Companion Zepp
     environment:
-      node: 24
+      # Zeus CLI 1.10.3 currently has a Node 24 cancellation bug while it
+      # updates the device catalog. CodeMagic's Node 22 image is supported.
+      node: 22
     scripts:
       - name: Install Zepp dependencies
         script: |
