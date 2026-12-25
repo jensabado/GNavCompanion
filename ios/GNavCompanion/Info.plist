@@ -17,7 +17,7 @@
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>MapStyleURL</key>
-	<string>https://demotiles.maplibre.org/styles/osm-bright-gl-style/style.json</string>
+	<string>https://tiles.openfreemap.org/styles/bright</string>
 	<key>ValhallaRouteURL</key>
 	<string>https://valhalla1.openstreetmap.de/route</string>
 	<key>ValhallaClientID</key>
