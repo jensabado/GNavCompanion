@@ -29,7 +29,7 @@ final class NavigationEngine: NSObject, ObservableObject {
     override init() {
         let initialCoordinate = CLLocationCoordinate2D(latitude: 14.8442378, longitude: 120.4736508)
         let mapStyleURL = URL(string: (Bundle.main.object(forInfoDictionaryKey: "MapStyleURL") as? String)
-            ?? "https://demotiles.maplibre.org/styles/osm-bright-gl-style/style.json")
+            ?? "https://tiles.openfreemap.org/styles/bright")
         mapView = MLNMapView(frame: .zero, styleURL: mapStyleURL)
 
         let routeURL = (Bundle.main.object(forInfoDictionaryKey: "ValhallaRouteURL") as? String)
