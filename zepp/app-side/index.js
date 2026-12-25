@@ -1,23 +1,48 @@
 import { BaseSideService } from '@zeppos/zml/base-side'
-import { BRIDGE_URL, POLL_MS, EMPTY_STATE, normalizeState } from '../shared/protocol'
+import {
+  RELAY_URL,
+  RELAY_TOKEN,
+  LOCAL_BRIDGE_URL,
+  POLL_MS,
+  EMPTY_STATE,
+  normalizeState,
+} from '../shared/protocol'
 
-async function readPhoneState(service) {
-  try {
-    const response = await service.fetch({
-      url: BRIDGE_URL,
+async function fetchState(service, url, headers = {}) {
+  const response = await service.fetch({
+      url,
       method: 'GET',
       timeout: 1200,
+      headers,
     })
-    if (response?.status !== 200) throw new Error(`bridge status ${response?.status}`)
+    if (response?.status !== 200) throw new Error(`state endpoint status ${response?.status}`)
     // Zepp OS may return JSON response bodies as either a string or an
     // already-decoded object depending on the phone/watch model.
     const payload = typeof response.body === 'string'
       ? JSON.parse(response.body || '{}')
       : response.body
     return normalizeState(payload)
-  } catch (error) {
-    service.error('bridge read failed: %s', error?.message || String(error))
-    return { ...EMPTY_STATE, status: 'offline' }
+}
+
+async function readPhoneState(service) {
+  try {
+    return await fetchState(service, RELAY_URL, {
+      Authorization: `Bearer ${RELAY_TOKEN}`,
+    })
+  } catch (relayError) {
+    try {
+      // Localhost remains useful for development/simulator testing, but the
+      // HTTPS relay is the production path because Zepp runs the side service
+      // in its own phone-app sandbox.
+      return await fetchState(service, LOCAL_BRIDGE_URL)
+    } catch (localError) {
+      service.error(
+        'state bridge failed: relay=%s local=%s',
+        relayError?.message || String(relayError),
+        localError?.message || String(localError),
+      )
+      return { ...EMPTY_STATE, status: 'offline' }
+    }
   }
 }
 
