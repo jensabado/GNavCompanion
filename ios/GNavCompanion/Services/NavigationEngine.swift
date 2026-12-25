@@ -15,6 +15,7 @@ final class NavigationEngine: NSObject, ObservableObject {
     let mapView: MLNMapView
 
     private let bridge = LocalBridgeServer()
+    private let remoteRelay = RemoteRelayClient()
     private let locationManager = CLLocationManager()
     private let routeClient: ValhallaRoutingClient
     private var sessionId = UUID().uuidString
@@ -64,6 +65,7 @@ final class NavigationEngine: NSObject, ObservableObject {
         routeTask?.cancel()
         locationManager.stopUpdatingLocation()
         bridge.stop()
+        remoteRelay?.stop()
     }
 
     func prepare() {
@@ -99,6 +101,7 @@ final class NavigationEngine: NSObject, ObservableObject {
         isNavigating = true
         routeServerMessage = "Open-source routing · Valhalla + OpenStreetMap"
         UIApplication.shared.isIdleTimerDisabled = true
+        remoteRelay?.start()
         locationManager.startUpdatingLocation()
         publish(
             status: "locating",
@@ -125,6 +128,7 @@ final class NavigationEngine: NSObject, ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = false
         refreshMapOverlay()
         publish(status: "idle", maneuverLabel: "READY", roadName: "", routePoints: [])
+        remoteRelay?.stop()
     }
 
     private func updateAuthorizationState() {
@@ -261,6 +265,7 @@ final class NavigationEngine: NSObject, ObservableObject {
         if let routePoints { next.routePoints = routePoints }
         state = next
         bridge.update(state: next)
+        remoteRelay?.update(state: next)
     }
 
     private func routePointsForWatch() -> [RoutePoint] {
