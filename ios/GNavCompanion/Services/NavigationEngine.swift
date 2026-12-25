@@ -46,8 +46,8 @@ final class NavigationEngine: NSObject, ObservableObject {
         mapView.compassViewMargins = CGPoint(x: 12, y: 12)
         mapView.showsScale = true
         mapView.scaleBarUsesMetricSystem = true
-        mapView.rotateEnabled = true
-        mapView.pitchEnabled = false
+        mapView.isRotateEnabled = true
+        mapView.isPitchEnabled = false
 
         locationManager.delegate = self
         locationManager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
@@ -353,7 +353,9 @@ final class NavigationEngine: NSObject, ObservableObject {
             .forEach { style.removeSource($0) }
 
         if let points = route?.points, points.count > 1 {
-            let feature = MLNPolylineFeature(coordinates: points)
+            let feature = points.withUnsafeBufferPointer { buffer in
+                MLNPolylineFeature(coordinates: buffer.baseAddress!, count: UInt(buffer.count))
+            }
             let source = MLNShapeSource(identifier: routeSourceID, shape: feature, options: nil)
             style.addSource(source)
 
