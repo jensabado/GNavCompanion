@@ -4,6 +4,8 @@
 <dict>
 	<key>CFBundleDisplayName</key>
 	<string>GNav Companion</string>
+	<key>CFBundleExecutable</key>
+	<string>GNavCompanion</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.jenn.gnavcompanion</string>
 	<key>CFBundleName</key>
