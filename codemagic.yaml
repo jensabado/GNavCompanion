@@ -1,0 +1,52 @@
+workflows:
+  gnav-ios-unsigned:
+    name: GNav Companion iOS (ArcticSign IPA)
+    max_build_duration: 60
+    environment:
+      xcode: latest
+    scripts:
+      - name: Resolve Swift packages
+        script: |
+          xcodebuild -resolvePackageDependencies \
+            -project ios/GNavCompanion.xcodeproj \
+            -scheme GNavCompanion
+      - name: Build unsigned iOS archive
+        script: |
+          set -e
+          ARCHIVE_PATH="$CM_BUILD_DIR/build/GNavCompanion.xcarchive"
+          mkdir -p "$CM_BUILD_DIR/build"
+          xcodebuild archive \
+            -project ios/GNavCompanion.xcodeproj \
+            -scheme GNavCompanion \
+            -configuration Release \
+            -archivePath "$ARCHIVE_PATH" \
+            -destination "generic/platform=iOS" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            DEVELOPMENT_TEAM=""
+
+          mkdir -p "$CM_BUILD_DIR/build/ipa/Payload"
+          cp -R "$ARCHIVE_PATH/Products/Applications/GNavCompanion.app" \
+            "$CM_BUILD_DIR/build/ipa/Payload/GNavCompanion.app"
+          cd "$CM_BUILD_DIR/build/ipa"
+          /usr/bin/zip -qry GNavCompanion.ipa Payload
+    artifacts:
+      - build/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+
+  gnav-zepp:
+    name: GNav Companion Zepp
+    environment:
+      node: 24
+    scripts:
+      - name: Install Zepp dependencies
+        script: |
+          cd zepp
+          npm install
+      - name: Build Zepp package
+        script: |
+          cd zepp
+          npx --yes @zeppos/zeus-cli build
+    artifacts:
+      - zepp/dist/*.zab
