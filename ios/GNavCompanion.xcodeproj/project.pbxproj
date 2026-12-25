@@ -17,6 +17,7 @@
 		A00000000000000000000009 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000017 /* ContentView.swift */; };
 		A0000000000000000000000A /* GoogleMapsLinkParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000019 /* GoogleMapsLinkParser.swift */; };
 		A0000000000000000000000B /* ValhallaRoutingClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000001A /* ValhallaRoutingClient.swift */; };
+		A0000000000000000000000C /* RemoteRelayClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000001B /* RemoteRelayClient.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -31,6 +32,7 @@
 		A00000000000000000000018 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A00000000000000000000019 /* GoogleMapsLinkParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleMapsLinkParser.swift; sourceTree = "<group>"; };
 		A0000000000000000000001A /* ValhallaRoutingClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ValhallaRoutingClient.swift; sourceTree = "<group>"; };
+		A0000000000000000000001B /* RemoteRelayClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteRelayClient.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -71,6 +73,7 @@
 			isa = PBXGroup;
 			children = (
 				A00000000000000000000014 /* LocalBridgeServer.swift */,
+				A0000000000000000000001B /* RemoteRelayClient.swift */,
 				A00000000000000000000015 /* NavigationEngine.swift */,
 				A0000000000000000000001A /* ValhallaRoutingClient.swift */,
 			);
@@ -172,6 +175,7 @@
 				A00000000000000000000009 /* ContentView.swift in Sources */,
 				A0000000000000000000000A /* GoogleMapsLinkParser.swift in Sources */,
 				A0000000000000000000000B /* ValhallaRoutingClient.swift in Sources */,
+				A0000000000000000000000C /* RemoteRelayClient.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
