@@ -119,7 +119,7 @@ final class NavigationEngine: NSObject, ObservableObject {
         arrivedStopIndex = 0
         sessionId = UUID().uuidString
         isNavigating = true
-        routeServerMessage = "Google Navigation SDK · (vehicleMode.title)"
+        routeServerMessage = "Google Navigation SDK · \(vehicleMode.title)"
 
         mapView.travelMode = googleTravelMode(for: vehicleMode)
         navigator.avoidsTolls = avoidTolls
@@ -149,7 +149,7 @@ final class NavigationEngine: NSObject, ObservableObject {
 
             guard routeDescription?.routeStatus == .OK else {
                 let status = routeDescription.map { String(describing: $0.routeStatus) } ?? "unknown"
-                let detail = error?.localizedDescription ?? "Google returned route status: (status)."
+                let detail = error?.localizedDescription ?? "Google returned route status: \(status)."
                 self.routeServerMessage = self.friendlyError(detail)
                 self.isNavigating = false
                 self.mapView.roadSnappedLocationProvider?.stopUpdatingLocation()
@@ -163,7 +163,7 @@ final class NavigationEngine: NSObject, ObservableObject {
                 return
             }
 
-            self.routeServerMessage = "Google route ready · (self.activeVehicleMode.title)"
+            self.routeServerMessage = "Google route ready · \(self.activeVehicleMode.title)"
             navigator.isGuidanceActive = true
             self.publishFromNavigator()
         }
