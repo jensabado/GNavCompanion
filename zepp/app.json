@@ -5,8 +5,8 @@
     "appName": "GNav Companion",
     "appType": "app",
     "version": {
-      "code": 4,
-      "name": "1.0.3"
+      "code": 5,
+      "name": "1.1.0"
     },
     "icon": "icon.png",
     "description": "Google Navigation companion for Amazfit Active 2",
@@ -18,8 +18,8 @@
   "runtime": {
     "apiVersion": {
       "compatible": "3.0.0",
-      "target": "3.0",
-      "minVersion": "3.0"
+      "target": "3",
+      "minVersion": "3"
     }
   },
   "debug": false,
@@ -38,7 +38,17 @@
       "platforms": [
         {
           "st": "r",
-          "dw": 466
+          "dw": 466,
+          "deviceSource": [
+            8913152,
+            8913153,
+            8913155,
+            8913159,
+            10092800,
+            10092801,
+            10092803,
+            10092807
+          ]
         }
       ]
     }

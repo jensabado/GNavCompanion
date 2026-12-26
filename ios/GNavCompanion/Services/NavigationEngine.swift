@@ -1,7 +1,7 @@
 import Combine
 import CoreLocation
 import Foundation
-import MapLibre
+import GoogleNavigation
 import UIKit
 
 final class NavigationEngine: NSObject, ObservableObject {
@@ -12,226 +12,279 @@ final class NavigationEngine: NSObject, ObservableObject {
     @Published var avoidTolls = true
     @Published var avoidHighways = true
 
-    let mapView: MLNMapView
+    let mapView: GMSMapView
 
     private let bridge = LocalBridgeServer()
     private let remoteRelay = RemoteRelayClient()
     private let locationManager = CLLocationManager()
-    private let routeClient: ValhallaRoutingClient
     private var sessionId = UUID().uuidString
     private var currentLocation: CLLocation?
-    private var destination: CLLocationCoordinate2D?
-    private var destinationTitle = "Destination"
-    private var route: ValhallaRoute?
-    private var routeTask: URLSessionDataTask?
-    private var lastRerouteAt = Date.distantPast
-    private var mapStyleLoaded = false
+    private var currentStops: [RouteStop] = []
+    private var activeVehicleMode: VehicleMode = .twoWheeler
+    private var arrivedStopIndex = 0
+    private var listenersAttached = false
+    private var termsPromptInFlight = false
+    private let apiKeyMissing: Bool
 
     override init() {
-        let initialCoordinate = CLLocationCoordinate2D(latitude: 14.8442378, longitude: 120.4736508)
-        let mapStyleURL = URL(string: (Bundle.main.object(forInfoDictionaryKey: "MapStyleURL") as? String)
-            ?? "https://tiles.openfreemap.org/styles/bright")
-        mapView = MLNMapView(frame: .zero, styleURL: mapStyleURL)
+        let configuredKey = Bundle.main.object(forInfoDictionaryKey: "GOOGLE_MAPS_API_KEY") as? String
+        let normalizedKey = configuredKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        apiKeyMissing = normalizedKey.isEmpty || normalizedKey.hasPrefix("$(")
 
-        let routeURL = (Bundle.main.object(forInfoDictionaryKey: "ValhallaRouteURL") as? String)
-            ?? "https://valhalla1.openstreetmap.de/route"
-        let clientID = (Bundle.main.object(forInfoDictionaryKey: "ValhallaClientID") as? String)
-            ?? "gnav-companion"
-        routeClient = ValhallaRoutingClient(routeURLString: routeURL, clientID: clientID)
-
+        mapView = GMSMapView()
         super.init()
 
-        mapView.delegate = self
-        mapView.setCenter(initialCoordinate, zoomLevel: 14, animated: false)
-        mapView.logoViewMargins = CGPoint(x: 12, y: 12)
-        mapView.compassViewMargins = CGPoint(x: 12, y: 12)
-        mapView.showsScale = true
-        mapView.scaleBarUsesMetricSystem = true
-        mapView.isRotateEnabled = true
-        mapView.isPitchEnabled = false
+        let initialCamera = GMSCameraPosition.camera(
+            withLatitude: 14.8442378,
+            longitude: 120.4736508,
+            zoom: 14
+        )
+        mapView.camera = initialCamera
+        mapView.mapType = .normal
+        mapView.settings.compassButton = true
+        mapView.isMyLocationEnabled = true
+        mapView.cameraMode = .overview
 
         locationManager.delegate = self
         locationManager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
-        locationManager.distanceFilter = 5
-        locationManager.allowsBackgroundLocationUpdates = true
-        locationManager.pausesLocationUpdatesAutomatically = false
 
         bridge.start()
         bridge.update(state: state)
+
+        if apiKeyMissing {
+            routeServerMessage = "Add GOOGLE_MAPS_API_KEY in Codemagic before building."
+        }
         updateAuthorizationState()
     }
 
     deinit {
-        routeTask?.cancel()
-        locationManager.stopUpdatingLocation()
+        mapView.roadSnappedLocationProvider?.stopUpdatingLocation()
+        mapView.navigator?.isGuidanceActive = false
         bridge.stop()
         remoteRelay?.stop()
     }
 
     func prepare() {
         updateAuthorizationState()
-        switch locationManager.authorizationStatus {
-        case .notDetermined:
+
+        if locationManager.authorizationStatus == .notDetermined {
             locationManager.requestAlwaysAuthorization()
-        case .authorizedAlways, .authorizedWhenInUse:
-            isNavigationReady = true
-        default:
-            isNavigationReady = false
-            routeServerMessage = "Location access is required for navigation."
         }
+
+        guard !apiKeyMissing else { return }
+        ensureNavigationServices()
     }
 
+    /// Compatibility overload for the original single-destination screen.
     func startNavigation(latitude: Double, longitude: Double, title: String) {
-        guard isNavigationReady else {
-            routeServerMessage = "Allow Location Access first, then start navigation."
+        let stop = RouteStop(latitude: latitude, longitude: longitude, title: title)
+        startNavigation(stops: [stop], vehicleMode: .twoWheeler)
+    }
+
+    func startNavigation(stops: [RouteStop], vehicleMode: VehicleMode) {
+        guard !stops.isEmpty else {
+            routeServerMessage = "Add at least one destination."
+            return
+        }
+        guard stops.count <= 25 else {
+            routeServerMessage = "Google Navigation supports up to 25 stops per route."
+            return
+        }
+        guard stops.allSatisfy({
+            (-90.0...90.0).contains($0.latitude) && (-180.0...180.0).contains($0.longitude)
+        }) else {
+            routeServerMessage = "One of the destination coordinates is invalid."
+            return
+        }
+        guard !apiKeyMissing else {
+            routeServerMessage = "Add GOOGLE_MAPS_API_KEY in Codemagic before starting navigation."
+            return
+        }
+        guard isNavigationReady, let navigator = mapView.navigator else {
+            routeServerMessage = "Accept the Google Navigation terms and allow Location Access first."
             prepare()
             return
         }
-        guard (-90.0...90.0).contains(latitude), (-180.0...180.0).contains(longitude) else {
-            routeServerMessage = "Invalid destination coordinates."
+
+        let waypoints = stops.compactMap {
+            GMSNavigationWaypoint(location: $0.coordinate, title: $0.title)
+        }
+        guard waypoints.count == stops.count else {
+            routeServerMessage = "Could not create one of the Google route stops."
             return
         }
 
-        routeTask?.cancel()
-        routeTask = nil
-        route = nil
-        destination = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
-        destinationTitle = title.isEmpty ? "Destination" : title
+        currentStops = stops
+        activeVehicleMode = vehicleMode
+        arrivedStopIndex = 0
         sessionId = UUID().uuidString
         isNavigating = true
-        routeServerMessage = "Open-source routing · Valhalla + OpenStreetMap"
+        routeServerMessage = "Google Navigation SDK · (vehicleMode.title)"
+
+        mapView.travelMode = googleTravelMode(for: vehicleMode)
+        navigator.avoidsTolls = avoidTolls
+        navigator.avoidsHighways = avoidHighways
+        navigator.stopGuidanceAtArrival = true
+        navigator.clearDestinations()
+        mapView.isNavigationEnabled = true
+        mapView.cameraMode = .following
+
         UIApplication.shared.isIdleTimerDisabled = true
         remoteRelay?.start()
-        locationManager.startUpdatingLocation()
+        mapView.roadSnappedLocationProvider?.allowsBackgroundLocationUpdates = true
+        mapView.roadSnappedLocationProvider?.startUpdatingLocation()
+
         publish(
             status: "locating",
             maneuver: "straight",
             maneuverLabel: "LOCATING GPS",
-            roadName: "Waiting for iPhone GPS",
+            roadName: "Preparing Google route",
             coordinate: currentLocation?.coordinate,
             course: currentLocation?.course,
             routePoints: []
         )
 
-        if let currentLocation {
-            requestRoute(from: currentLocation.coordinate, status: "locating")
+        navigator.setDestinations(waypoints) { [weak self] routeDescription, error in
+            guard let self, self.isNavigating else { return }
+
+            guard routeDescription?.routeStatus == .OK else {
+                let status = routeDescription.map { String(describing: $0.routeStatus) } ?? "unknown"
+                let detail = error?.localizedDescription ?? "Google returned route status: (status)."
+                self.routeServerMessage = self.friendlyError(detail)
+                self.isNavigating = false
+                self.mapView.roadSnappedLocationProvider?.stopUpdatingLocation()
+                UIApplication.shared.isIdleTimerDisabled = false
+                self.publish(
+                    status: "error",
+                    maneuverLabel: "ROUTE ERROR",
+                    roadName: self.routeServerMessage,
+                    routePoints: []
+                )
+                return
+            }
+
+            self.routeServerMessage = "Google route ready · (self.activeVehicleMode.title)"
+            navigator.isGuidanceActive = true
+            self.publishFromNavigator()
         }
     }
 
     func stopNavigation() {
-        routeTask?.cancel()
-        routeTask = nil
-        locationManager.stopUpdatingLocation()
+        mapView.navigator?.isGuidanceActive = false
+        mapView.navigator?.clearDestinations()
+        mapView.roadSnappedLocationProvider?.stopUpdatingLocation()
+
         isNavigating = false
-        destination = nil
-        route = nil
+        currentStops.removeAll()
+        arrivedStopIndex = 0
         UIApplication.shared.isIdleTimerDisabled = false
-        refreshMapOverlay()
-        publish(status: "idle", maneuverLabel: "READY", roadName: "", routePoints: [])
+        publish(status: "idle", maneuver: "straight", maneuverLabel: "READY", roadName: "", routePoints: [])
         remoteRelay?.stop()
+        mapView.cameraMode = .overview
     }
 
-    private func updateAuthorizationState() {
-        let status = locationManager.authorizationStatus
-        isNavigationReady = status == .authorizedAlways || status == .authorizedWhenInUse
-    }
+    private func ensureNavigationServices() {
+        guard !termsPromptInFlight else { return }
 
-    private func requestRoute(from coordinate: CLLocationCoordinate2D, status: String) {
-        guard isNavigating, let destination, routeTask == nil else { return }
-        lastRerouteAt = Date()
-        publish(
-            status: status,
-            maneuver: "straight",
-            maneuverLabel: status == "rerouting" ? "REROUTING" : "CALCULATING ROUTE",
-            roadName: "Valhalla · OpenStreetMap",
-            coordinate: coordinate,
-            course: currentLocation?.course,
-            routePoints: routePointsForWatch()
-        )
+        if GMSNavigationServices.areTermsAndConditionsAccepted() {
+            attachNavigationListeners()
+            return
+        }
 
-        routeTask = routeClient.calculateRoute(
-            from: coordinate,
-            to: destination,
-            avoidTolls: avoidTolls,
-            avoidHighways: avoidHighways
-        ) { [weak self] result in
-            guard let self else { return }
-            self.routeTask = nil
-            switch result {
-            case .success(let newRoute):
-                self.route = newRoute
-                self.routeServerMessage = self.routeWarning(for: newRoute)
-                self.refreshMapOverlay()
-                if let location = self.currentLocation {
-                    self.updateProgress(at: location)
-                }
-            case .failure(let error):
-                self.routeServerMessage = self.friendlyError(error)
-                if self.route == nil {
-                    self.isNavigating = false
-                    self.locationManager.stopUpdatingLocation()
-                    UIApplication.shared.isIdleTimerDisabled = false
-                    self.publish(status: "error", maneuverLabel: "ROUTE ERROR", roadName: self.routeServerMessage)
+        termsPromptInFlight = true
+        let options = GMSNavigationTermsAndConditionsOptions(companyName: "Jenn Personal")
+        GMSNavigationServices.showTermsAndConditionsDialogIfNeeded(with: options) { [weak self] accepted in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.termsPromptInFlight = false
+                if accepted {
+                    self.attachNavigationListeners()
                 } else {
-                    self.publish(status: "rerouting", maneuverLabel: "REROUTING", roadName: self.routeServerMessage)
+                    self.routeServerMessage = "Google Navigation terms must be accepted to navigate."
+                    self.updateAuthorizationState()
                 }
             }
         }
     }
 
-    private func updateProgress(at location: CLLocation) {
-        guard isNavigating, let route, !route.points.isEmpty else { return }
-        currentLocation = location
-        updateUserLocationOnMap(location)
-
-        let nearest = nearestRoutePoint(to: location, in: route.points)
-        let destinationDistance = distanceAlong(route.points, from: nearest.index, to: route.points.count - 1)
-        if destinationDistance < 35 {
-            finishArrival(at: location)
+    private func attachNavigationListeners() {
+        mapView.isNavigationEnabled = true
+        guard let navigator = mapView.navigator,
+              let locationProvider = mapView.roadSnappedLocationProvider else {
+            routeServerMessage = "Google Navigation services are still loading."
+            updateAuthorizationState()
             return
         }
 
-        if nearest.distanceMeters > 75,
-           routeTask == nil,
-           Date().timeIntervalSince(lastRerouteAt) > 12 {
-            requestRoute(from: location.coordinate, status: "rerouting")
-            return
+        if !listenersAttached {
+            navigator.add(self)
+            locationProvider.add(self)
+            navigator.timeUpdateThreshold = 1
+            navigator.distanceUpdateThreshold = 5
+            navigator.sendsBackgroundNotifications = false
+            listenersAttached = true
         }
 
-        let maneuver = route.maneuvers.first { nearest.index <= $0.endShapeIndex }
-        let stepEndIndex = min(max(maneuver?.endShapeIndex ?? route.points.count - 1, nearest.index), route.points.count - 1)
-        let stepDistance = distanceAlong(route.points, from: nearest.index, to: stepEndIndex)
-        let progressRatio = route.lengthMeters > 0 ? min(1, max(0, destinationDistance / route.lengthMeters)) : 0
-        let remainingSeconds = route.timeSeconds * progressRatio
-        let maneuverInfo = maneuverDisplay(for: maneuver)
-        publish(
-            status: "enroute",
-            maneuver: maneuverInfo.key,
-            maneuverLabel: maneuverInfo.label,
-            roadName: maneuver?.streetNames.first ?? "Continue",
-            distanceToStepMeters: stepDistance,
-            distanceToDestinationMeters: destinationDistance,
-            timeToDestinationSeconds: remainingSeconds,
-            coordinate: location.coordinate,
-            course: location.course >= 0 ? location.course : nil,
-            routePoints: routePointsForWatch()
-        )
-        updateMapCamera(location)
+        updateAuthorizationState()
     }
 
-    private func finishArrival(at location: CLLocation) {
-        isNavigating = false
-        locationManager.stopUpdatingLocation()
-        UIApplication.shared.isIdleTimerDisabled = false
+    private func updateAuthorizationState() {
+        let authorized = locationManager.authorizationStatus == .authorizedAlways
+            || locationManager.authorizationStatus == .authorizedWhenInUse
+        isNavigationReady = authorized && !apiKeyMissing && mapView.navigator != nil
+    }
+
+    private func googleTravelMode(for mode: VehicleMode) -> GMSNavigationTravelMode {
+        switch mode {
+        case .twoWheeler: return .twoWheeler
+        case .driving: return .driving
+        case .cycling: return .cycling
+        case .walking: return .walking
+        }
+    }
+
+    private func publishFromNavigator() {
+        guard let navigator = mapView.navigator else { return }
+        let distance = finiteMeasurement(navigator.distanceToNextDestination)
+        let time = finiteMeasurement(navigator.timeToNextDestination)
         publish(
-            status: "arrived",
-            maneuver: "destination",
-            maneuverLabel: "ARRIVED",
-            roadName: destinationTitle,
-            coordinate: location.coordinate,
-            course: location.course >= 0 ? location.course : nil,
+            status: "enroute",
+            maneuver: "straight",
+            maneuverLabel: "FOLLOW ROUTE",
+            roadName: currentStops.first?.title ?? activeVehicleMode.title,
+            distanceToStepMeters: distance,
+            distanceToDestinationMeters: distance,
+            timeToDestinationSeconds: time,
+            coordinate: currentLocation?.coordinate,
+            course: currentLocation?.course,
             routePoints: routePointsForWatch()
         )
+    }
+
+    private func publishFromNavInfo(_ navInfo: GMSNavigationNavInfo) {
+        let status: String
+        switch navInfo.navState {
+        case .enroute: status = "enroute"
+        case .rerouting: status = "rerouting"
+        case .stopped: status = "stopped"
+        @unknown default: status = "rerouting"
+        }
+
+        let step = navInfo.currentStep
+        let display = maneuverDisplay(for: step)
+        publish(
+            status: status,
+            maneuver: display.key,
+            maneuverLabel: display.label,
+            roadName: step?.simpleRoadName.isEmpty == false ? step!.simpleRoadName : "Continue",
+            distanceToStepMeters: finiteMeasurement(navInfo.distanceToCurrentStepMeters),
+            distanceToDestinationMeters: finiteMeasurement(navInfo.distanceToFinalDestinationMeters),
+            timeToDestinationSeconds: finiteMeasurement(navInfo.timeToFinalDestinationSeconds),
+            coordinate: currentLocation?.coordinate,
+            course: currentLocation?.course,
+            routePoints: routePointsForWatch()
+        )
+        updateMapCamera(currentLocation)
     }
 
     private func publish(
@@ -250,6 +303,8 @@ final class NavigationEngine: NSObject, ObservableObject {
         next.sessionId = sessionId
         next.updatedAt = Date().timeIntervalSince1970
         next.status = status
+        next.vehicleMode = activeVehicleMode.rawValue
+        next.stopCount = currentStops.count
         next.maneuver = maneuver
         next.maneuverLabel = maneuverLabel
         next.roadName = roadName
@@ -268,163 +323,172 @@ final class NavigationEngine: NSObject, ObservableObject {
         remoteRelay?.update(state: next)
     }
 
+    private func publishLocation(_ location: CLLocation) {
+        var next = state
+        next.updatedAt = Date().timeIntervalSince1970
+        next.latitude = location.coordinate.latitude
+        next.longitude = location.coordinate.longitude
+        if location.course >= 0 { next.course = location.course }
+        state = next
+        bridge.update(state: next)
+        remoteRelay?.update(state: next)
+    }
+
     private func routePointsForWatch() -> [RoutePoint] {
-        guard let points = route?.points, !points.isEmpty else { return [] }
+        guard let legs = mapView.navigator?.routeLegs else { return [] }
+
+        var points: [RoutePoint] = []
+        for leg in legs {
+            guard let path = leg.path else { continue }
+            let count = Int(path.count())
+            guard count > 0 else { continue }
+            for index in 0..<count {
+                let coordinate = path.coordinate(at: UInt(index))
+                points.append(RoutePoint(latitude: coordinate.latitude, longitude: coordinate.longitude))
+            }
+        }
+
+        guard points.count > 160 else { return points }
         let stride = max(1, Int(ceil(Double(points.count) / 160.0)))
         var result: [RoutePoint] = []
         for index in Swift.stride(from: 0, to: points.count, by: stride) {
-            let point = points[index]
-            result.append(RoutePoint(latitude: point.latitude, longitude: point.longitude))
+            result.append(points[index])
         }
         if let last = points.last,
            result.last?.latitude != last.latitude || result.last?.longitude != last.longitude {
-            result.append(RoutePoint(latitude: last.latitude, longitude: last.longitude))
+            result.append(last)
         }
         return result
     }
 
-    private func nearestRoutePoint(to location: CLLocation, in points: [CLLocationCoordinate2D]) -> (index: Int, distanceMeters: Double) {
-        var bestIndex = 0
-        var bestDistance = Double.greatestFiniteMagnitude
-        for (index, point) in points.enumerated() {
-            let distance = location.distance(from: CLLocation(latitude: point.latitude, longitude: point.longitude))
-            if distance < bestDistance {
-                bestDistance = distance
-                bestIndex = index
-            }
-        }
-        return (bestIndex, bestDistance)
-    }
+    private func maneuverDisplay(for step: GMSNavigationStepInfo?) -> (key: String, label: String) {
+        guard let step else { return ("straight", "STRAIGHT") }
+        let text = "\(step.fullInstructionText) \(String(describing: step.maneuver))"
+            .lowercased()
+            .replacingOccurrences(of: "_", with: "-")
 
-    private func distanceAlong(_ points: [CLLocationCoordinate2D], from start: Int, to end: Int) -> Double {
-        guard !points.isEmpty else { return 0 }
-        let lower = min(max(0, start), points.count - 1)
-        let upper = min(max(lower, end), points.count - 1)
-        guard upper > lower else { return 0 }
-        var distance = 0.0
-        for index in lower..<upper {
-            let a = CLLocation(latitude: points[index].latitude, longitude: points[index].longitude)
-            let b = CLLocation(latitude: points[index + 1].latitude, longitude: points[index + 1].longitude)
-            distance += a.distance(from: b)
-        }
-        return distance
-    }
-
-    private func maneuverDisplay(for maneuver: ValhallaManeuver?) -> (key: String, label: String) {
-        let text = maneuver?.instruction.lowercased() ?? "continue"
         if text.contains("u-turn") || text.contains("uturn") { return ("u-turn", "U-TURN") }
         if text.contains("roundabout") { return ("roundabout", "ROUNDABOUT") }
         if text.contains("left") { return ("left", "TURN LEFT") }
         if text.contains("right") { return ("right", "TURN RIGHT") }
-        if text.contains("merge") { return ("merge", "MERGE") }
+        if text.contains("merge") || text.contains("ramp") { return ("merge", "MERGE") }
+        if text.contains("destination") { return ("destination", "ARRIVE") }
         return ("straight", "STRAIGHT")
     }
 
-    private func routeWarning(for route: ValhallaRoute) -> String {
-        if avoidTolls && route.hasToll { return "Warning: route still contains a toll segment." }
-        if avoidHighways && route.hasHighway { return "Warning: route still contains a highway segment." }
-        return "Valhalla route · OSM data · no Google API key"
+    private func finishArrival(at location: CLLocation?) {
+        isNavigating = false
+        mapView.roadSnappedLocationProvider?.stopUpdatingLocation()
+        mapView.navigator?.isGuidanceActive = false
+        UIApplication.shared.isIdleTimerDisabled = false
+        publish(
+            status: "arrived",
+            maneuver: "destination",
+            maneuverLabel: "ARRIVED",
+            roadName: currentStops.last?.title ?? "Destination",
+            coordinate: location?.coordinate ?? currentLocation?.coordinate,
+            course: location?.course ?? currentLocation?.course,
+            routePoints: routePointsForWatch()
+        )
     }
 
-    private func friendlyError(_ error: Error) -> String {
-        let message = error.localizedDescription.replacingOccurrences(of: "\n", with: " ")
+    private func finiteMeasurement(_ value: Double) -> Double {
+        value.isFinite && value < Double.greatestFiniteMagnitude / 2 ? max(0, value) : 0
+    }
+
+    private func friendlyError(_ value: String) -> String {
+        let message = value.replacingOccurrences(of: "\n", with: " ")
         return message.count > 180 ? String(message.prefix(180)) + "…" : message
     }
 
-    private func updateMapCamera(_ location: CLLocation) {
-        guard mapStyleLoaded else { return }
-        let direction = location.course >= 0 ? location.course : mapView.direction
-        mapView.setCenter(location.coordinate, zoomLevel: 16, direction: direction, animated: true)
-    }
-
-    private func updateUserLocationOnMap(_ location: CLLocation) {
-        guard mapStyleLoaded else { return }
-        refreshMapOverlay(currentLocation: location.coordinate)
-    }
-
-    private func refreshMapOverlay(currentLocation: CLLocationCoordinate2D? = nil) {
-        guard let style = mapView.style else { return }
-        let routeLayerID = "gnav-route-layer"
-        let routeCasingID = "gnav-route-casing"
-        let routeSourceID = "gnav-route-source"
-        let userLayerID = "gnav-user-layer"
-        let userSourceID = "gnav-user-source"
-
-        [routeLayerID, routeCasingID, userLayerID]
-            .compactMap { style.layer(withIdentifier: $0) }
-            .forEach { style.removeLayer($0) }
-        [routeSourceID, userSourceID]
-            .compactMap { style.source(withIdentifier: $0) }
-            .forEach { style.removeSource($0) }
-
-        if let points = route?.points, points.count > 1 {
-            let feature = points.withUnsafeBufferPointer { buffer in
-                MLNPolylineFeature(coordinates: buffer.baseAddress!, count: UInt(buffer.count))
-            }
-            let source = MLNShapeSource(identifier: routeSourceID, shape: feature, options: nil)
-            style.addSource(source)
-
-            let casing = MLNLineStyleLayer(identifier: routeCasingID, source: source)
-            casing.lineJoin = NSExpression(forConstantValue: "round")
-            casing.lineCap = NSExpression(forConstantValue: "round")
-            casing.lineColor = NSExpression(forConstantValue: UIColor(white: 0.08, alpha: 0.82))
-            casing.lineWidth = NSExpression(forConstantValue: 10)
-            style.addLayer(casing)
-
-            let line = MLNLineStyleLayer(identifier: routeLayerID, source: source)
-            line.lineJoin = NSExpression(forConstantValue: "round")
-            line.lineCap = NSExpression(forConstantValue: "round")
-            line.lineColor = NSExpression(forConstantValue: UIColor.systemBlue)
-            line.lineWidth = NSExpression(forConstantValue: 6)
-            style.addLayer(line)
-        }
-
-        if let currentLocation {
-            let feature = MLNPointFeature()
-            feature.coordinate = currentLocation
-            let source = MLNShapeSource(identifier: userSourceID, shape: feature, options: nil)
-            style.addSource(source)
-            let dot = MLNCircleStyleLayer(identifier: userLayerID, source: source)
-            dot.circleColor = NSExpression(forConstantValue: UIColor.systemBlue)
-            dot.circleRadius = NSExpression(forConstantValue: 8)
-            dot.circleStrokeColor = NSExpression(forConstantValue: UIColor.white)
-            dot.circleStrokeWidth = NSExpression(forConstantValue: 3)
-            style.addLayer(dot)
+    private func updateMapCamera(_ location: CLLocation?) {
+        guard let location else { return }
+        if mapView.isNavigationEnabled {
+            mapView.cameraMode = .following
+        } else {
+            mapView.animate(toLocation: location.coordinate)
         }
     }
 }
 
-extension NavigationEngine: MLNMapViewDelegate {
-    func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
-        mapStyleLoaded = true
-        refreshMapOverlay(currentLocation: currentLocation?.coordinate)
+extension NavigationEngine: GMSNavigatorListener {
+    func navigator(_ navigator: GMSNavigator, didUpdate navInfo: GMSNavigationNavInfo) {
+        publishFromNavInfo(navInfo)
+    }
+
+    func navigator(_ navigator: GMSNavigator, didArriveAt waypoint: GMSNavigationWaypoint) {
+        guard isNavigating else { return }
+
+        arrivedStopIndex += 1
+        guard arrivedStopIndex < currentStops.count else {
+            finishArrival(at: currentLocation)
+            return
+        }
+
+        let nextStop = currentStops[arrivedStopIndex]
+        publish(
+            status: "enroute",
+            maneuver: "straight",
+            maneuverLabel: "NEXT STOP",
+            roadName: nextStop.title,
+            distanceToDestinationMeters: finiteMeasurement(navigator.distanceToNextDestination),
+            timeToDestinationSeconds: finiteMeasurement(navigator.timeToNextDestination),
+            coordinate: currentLocation?.coordinate,
+            course: currentLocation?.course,
+            routePoints: routePointsForWatch()
+        )
+
+        navigator.continueToNextDestinationWithCompletion { [weak self] _, status in
+            guard let self else { return }
+            if status == .OK {
+                navigator.isGuidanceActive = true
+                self.routeServerMessage = "Continuing to stop \(self.arrivedStopIndex + 1) of \(self.currentStops.count)."
+                self.publishFromNavigator()
+            } else {
+                self.routeServerMessage = "Could not continue to the next stop: \(status)."
+                self.publish(status: "error", maneuverLabel: "STOP ERROR", roadName: self.routeServerMessage)
+            }
+        }
+    }
+
+    func navigatorDidChangeRoute(_ navigator: GMSNavigator) {
+        guard isNavigating else { return }
+        publish(
+            status: state.status,
+            maneuver: state.maneuver,
+            maneuverLabel: state.maneuverLabel,
+            roadName: state.roadName,
+            distanceToStepMeters: state.distanceToStepMeters,
+            distanceToDestinationMeters: finiteMeasurement(navigator.distanceToNextDestination),
+            timeToDestinationSeconds: finiteMeasurement(navigator.timeToNextDestination),
+            coordinate: currentLocation?.coordinate,
+            course: currentLocation?.course,
+            routePoints: routePointsForWatch()
+        )
+    }
+}
+
+extension NavigationEngine: GMSRoadSnappedLocationProviderListener {
+    func locationProvider(_ locationProvider: GMSRoadSnappedLocationProvider, didUpdate location: CLLocation) {
+        currentLocation = location
+        updateMapCamera(location)
+        publishLocation(location)
     }
 }
 
 extension NavigationEngine: CLLocationManagerDelegate {
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         updateAuthorizationState()
-        if isNavigationReady, isNavigating {
-            manager.startUpdatingLocation()
+        if manager.authorizationStatus == .authorizedAlways
+            || manager.authorizationStatus == .authorizedWhenInUse {
+            ensureNavigationServices()
         }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         routeServerMessage = "GPS error: \(error.localizedDescription)"
-        if isNavigating, route == nil {
+        if isNavigating {
             publish(status: "error", maneuverLabel: "GPS ERROR", roadName: routeServerMessage)
-        }
-    }
-
-    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let location = locations.last else { return }
-        currentLocation = location
-        updateUserLocationOnMap(location)
-        guard isNavigating else { return }
-        if route == nil {
-            if routeTask == nil { requestRoute(from: location.coordinate, status: "locating") }
-        } else {
-            updateProgress(at: location)
         }
     }
 }

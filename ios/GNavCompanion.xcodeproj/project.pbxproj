@@ -7,7 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		A00000000000000000000001 /* MapLibre in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000021 /* MapLibre */; };
+		A00000000000000000000001 /* GoogleNavigation in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000021 /* GoogleNavigation */; };
 		A00000000000000000000003 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000011 /* AppDelegate.swift */; };
 		A00000000000000000000004 /* GNavCompanionApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000012 /* GNavCompanionApp.swift */; };
 		A00000000000000000000005 /* NavigationState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000013 /* NavigationState.swift */; };
@@ -40,7 +40,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				A00000000000000000000001 /* MapLibre in Frameworks */,
+				A00000000000000000000001 /* GoogleNavigation in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -114,7 +114,7 @@
 			);
 			name = GNavCompanion;
 			packageProductDependencies = (
-				A00000000000000000000021 /* MapLibre */,
+				A00000000000000000000021 /* GoogleNavigation */,
 			);
 			productName = GNavCompanion;
 			productReference = A00000000000000000000010 /* GNavCompanion.app */;
@@ -140,7 +140,7 @@
 			);
 			mainGroup = A00000000000000000000040;
 			packageReferences = (
-				A00000000000000000000020 /* XCRemoteSwiftPackageReference "maplibre-gl-native-distribution" */,
+				A00000000000000000000020 /* XCRemoteSwiftPackageReference "ios-navigation-sdk" */,
 			);
 			productRefGroup = A00000000000000000000044 /* Products */;
 			projectDirPath = "";
@@ -188,9 +188,10 @@
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
+				GOOGLE_MAPS_API_KEY = "";
 				INFOPLIST_FILE = GNavCompanion/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
@@ -210,9 +211,10 @@
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
+				GOOGLE_MAPS_API_KEY = "";
 				INFOPLIST_FILE = GNavCompanion/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
@@ -268,21 +270,21 @@
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
-		A00000000000000000000020 /* XCRemoteSwiftPackageReference "maplibre-gl-native-distribution" */ = {
+		A00000000000000000000020 /* XCRemoteSwiftPackageReference "ios-navigation-sdk" */ = {
 			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/maplibre/maplibre-gl-native-distribution";
+			repositoryURL = "https://github.com/googlemaps/ios-navigation-sdk";
 			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 7.0.0;
+				kind = exactVersion;
+				version = 11.3.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		A00000000000000000000021 /* MapLibre */ = {
+		A00000000000000000000021 /* GoogleNavigation */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = A00000000000000000000020 /* XCRemoteSwiftPackageReference "maplibre-gl-native-distribution" */;
-			productName = MapLibre;
+			package = A00000000000000000000020 /* XCRemoteSwiftPackageReference "ios-navigation-sdk" */;
+			productName = GoogleNavigation;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

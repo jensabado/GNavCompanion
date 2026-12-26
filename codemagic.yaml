@@ -4,6 +4,7 @@ workflows:
     max_build_duration: 60
     environment:
       xcode: latest
+      # Add GOOGLE_MAPS_API_KEY as an encrypted Codemagic variable in the UI.
     scripts:
       - name: Verify Xcode project and shared scheme
         script: |
@@ -29,6 +30,7 @@ workflows:
             -derivedDataPath "$DERIVED_DATA_PATH" \
             -sdk iphoneos \
             -destination "generic/platform=iOS" \
+            GOOGLE_MAPS_API_KEY="${GOOGLE_MAPS_API_KEY:-}" \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \

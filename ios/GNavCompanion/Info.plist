@@ -13,15 +13,11 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.0</string>
+	<string>0.2.0</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
-	<key>MapStyleURL</key>
-	<string>https://tiles.openfreemap.org/styles/bright</string>
-	<key>ValhallaRouteURL</key>
-	<string>https://valhalla1.openstreetmap.de/route</string>
-	<key>ValhallaClientID</key>
-	<string>gnav-companion</string>
+	<string>2</string>
+	<key>GOOGLE_MAPS_API_KEY</key>
+	<string>$(GOOGLE_MAPS_API_KEY)</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>GNav Companion uses your iPhone GPS to guide your route and keep the watch display updated.</string>
 	<key>NSLocationAlwaysUsageDescription</key>
